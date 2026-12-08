@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import mongoose from "mongoose";
+import errorMiddleware from "./middlewares/error.middleware.js";
 
 
 const app = express();
@@ -35,5 +36,7 @@ app.get("/api/v1/health", (req, res) => {
   });
 });
 
+
+app.use(errorMiddleware);
 
 export default app;
