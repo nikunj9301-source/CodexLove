@@ -5,9 +5,20 @@ import dotenv from "dotenv";
 dotenv.config();
 
 
-import app from "./app.js";
-import { PORT } from "./constants/index2.js";
+// Import modules after loading environment variables
+const { default: app } = await import("./app.js");
+const { PORT } = await import("./constants/index2.js");
+const { default: connectDB } = await import("./config/db.js");
 
-app.listen(PORT, () => {
-    console.log(`CodexLove server running on port ${PORT}`);
-});
+// Connect database before starting Express
+try {
+    await connectDB();
+
+    app.listen(PORT, () => {
+        console.log(`CodexLove server running on port ${PORT}`);
+    });
+
+} catch (error) {
+    console.error("CodexLove startup failed:", error.message);
+    process.exit(1);
+}
