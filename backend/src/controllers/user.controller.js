@@ -3,6 +3,7 @@ import User from "../models/user.model.js";
 import ApiError from "../utils/ApiError.js";
 import ApiResponse from "../utils/ApiResponse.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import { createHash } from "node:crypto";
 
 const registerUser = asyncHandler(async (req, res) => {
   const { username, email, fullName, password } = req.body || {};
@@ -85,4 +86,83 @@ const registerUser = asyncHandler(async (req, res) => {
   );
 });
 
-export { registerUser };
+const hashToken = (token) => {
+  return createHash("sha256").update(token).digest("hex");
+};
+
+const loginUser = asyncHandler(async (req, res) => {
+  const { identifier, password } = req.body || {};
+
+  // Validate input
+  if (
+    typeof identifier !== "string" ||
+    !identifier.trim() ||
+    typeof password !== "string" ||
+    !password
+  ) {
+    throw new ApiError(400, "Username/email and password are required");
+  }
+
+  // Find user by username or email
+  const loginIdentifier = identifier.trim().toLowerCase();
+
+  const user = await User.findOne({
+    $or: [
+      { username: loginIdentifier },
+      { email: loginIdentifier },
+    ],
+  }).select("+password");
+
+  // Use the same error for an unknown account and wrong password
+  if (!user || !(await user.isPasswordCorrect(password))) {
+    throw new ApiError(401, "Invalid username/email or password");
+  }
+
+  if (!user.isActive) {
+    throw new ApiError(403, "Your account is inactive");
+  }
+
+  // Generate tokens
+  const accessToken = user.generateAccessToken();
+  const refreshToken = user.generateRefreshToken();
+
+  // Store only the hashed refresh token
+  user.refreshToken = hashToken(refreshToken);
+  await user.save({ validateBeforeSave: false });
+
+  // Cookie configuration
+  const cookieOptions = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+  };
+
+  // Send tokens through HTTP-only cookies
+  return res
+    .status(200)
+    .cookie("accessToken", accessToken, {
+      ...cookieOptions,
+      maxAge: 15 * 60 * 1000,
+    })
+    .cookie("refreshToken", refreshToken, {
+      ...cookieOptions,
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    })
+    .json(
+      new ApiResponse(
+        200,
+        {
+          _id: user._id,
+          username: user.username,
+          email: user.email,
+          fullName: user.fullName,
+          avatar: user.avatar,
+          role: user.role,
+        },
+        "User logged in successfully"
+      )
+    );
+});
+
+export { registerUser, loginUser };
