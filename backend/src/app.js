@@ -1,6 +1,8 @@
 import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
+import mongoose from "mongoose";
+
 
 const app = express();
 
@@ -18,11 +20,20 @@ app.use(cookieParser());
 
 // Health check API
 app.get("/api/v1/health", (req, res) => {
-    res.status(200).json({
-        success: true,
-        message: "CodexLove backend is running!",
-        timestamp: new Date().toISOString(),
-    });
+  const dbConnected = mongoose.connection.readyState === 1;
+
+  res.status(dbConnected ? 200 : 503).json({
+    success: dbConnected,
+    message: dbConnected
+      ? "CodexLove backend and database are healthy!"
+      : "Database connection unavailable",
+    services: {
+      backend: "running",
+      database: dbConnected ? "connected" : "disconnected",
+    },
+    timestamp: new Date().toISOString(),
+  });
 });
+
 
 export default app;
