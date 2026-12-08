@@ -19,6 +19,9 @@ app.use(express.urlencoded({ extended: true, limit: "16kb" }));
 app.use(express.static("public"));
 app.use(cookieParser());
 
+import userRouter from "./routes/user.routes.js";
+app.use("/api/v1/users", userRouter);
+
 // Health check API
 app.get("/api/v1/health", (req, res) => {
   const dbConnected = mongoose.connection.readyState === 1;
@@ -35,6 +38,7 @@ app.get("/api/v1/health", (req, res) => {
     timestamp: new Date().toISOString(),
   });
 });
+
 
 
 app.use(errorMiddleware);
