@@ -11,6 +11,9 @@ import {
   updateProblem,
 archiveProblem,
 addTestCase,
+getProblemTestCases,
+  updateTestCase,
+  deleteTestCase,
 } from "../controllers/problem.controller.js";
 
 const router = Router();
@@ -37,4 +40,26 @@ router.post(
   addTestCase
 );
 
+// Admin-only: Get all test cases for a problem
+router.get(
+  "/:id/testcases",
+  verifyJWT,
+  verifyAdmin,
+  getProblemTestCases
+);
+// Admin-only: Update a test case
+router.patch(
+  "/:id/testcases/:testCaseId",
+  verifyJWT,
+  verifyAdmin,
+  updateTestCase
+);
+
+// Admin-only: Delete a test case
+router.delete(
+  "/:id/testcases/:testCaseId",
+  verifyJWT,
+  verifyAdmin,
+  deleteTestCase
+);
 export default router;

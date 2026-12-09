@@ -93,6 +93,13 @@ const createProblem = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Invalid problem status");
   }
 
+  // Publishing requires public and hidden test cases
+if (status === "published") {
+  throw new ApiError(
+    400,
+    "Create the problem as a draft, add public and hidden test cases, then publish it"
+  );
+}
   // Check duplicate slug
   const existingProblem = await Problem.findOne({
     slug: normalizedSlug,
@@ -584,7 +591,222 @@ const addTestCase = asyncHandler(async (req, res) => {
 });
 
 
+const getProblemTestCases = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+
+  // Validate problem ID
+  if (!/^[0-9a-fA-F]{24}$/.test(id)) {
+    throw new ApiError(400, "Invalid problem ID");
+  }
+
+  // Check whether problem exists
+  const problem = await Problem.findById(id).select("_id title slug");
+
+  if (!problem) {
+    throw new ApiError(404, "Problem not found");
+  }
+
+  // Retrieve all test cases in execution order
+  const testCases = await TestCase.find({
+    problemId: id,
+  })
+    .sort({ order: 1, createdAt: 1 })
+    .select("_id problemId input expectedOutput isHidden order createdAt");
+
+  return res.status(200).json(
+    new ApiResponse(
+      200,
+      {
+        problem,
+        totalTestCases: testCases.length,
+        testCases,
+      },
+      "Test cases fetched successfully"
+    )
+  );
+});
+
+
+const updateTestCase = asyncHandler(async (req, res) => {
+  const { id, testCaseId } = req.params;
+
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+    throw new ApiError(400, "Invalid update payload");
+  }
+
+  const { input, expectedOutput, isHidden, order } = req.body;
+
+  // Validate IDs
+  if (
+    !/^[0-9a-fA-F]{24}$/.test(id) ||
+    !/^[0-9a-fA-F]{24}$/.test(testCaseId)
+  ) {
+    throw new ApiError(400, "Invalid problem or test case ID");
+  }
+
+  const allowedFields = ["input", "expectedOutput", "isHidden", "order"];
+  const requestedFields = Object.keys(req.body);
+
+  if (requestedFields.length === 0) {
+    throw new ApiError(400, "No update fields provided");
+  }
+
+  if (requestedFields.some((field) => !allowedFields.includes(field))) {
+    throw new ApiError(400, "Invalid update fields");
+  }
+
+  // Check problem
+  const problem = await Problem.findById(id);
+
+  if (!problem) {
+    throw new ApiError(404, "Problem not found");
+  }
+
+  if (problem.status === "archived") {
+    throw new ApiError(400, "Cannot update test cases of an archived problem");
+  }
+
+  // Find test case belonging to this problem
+  const testCase = await TestCase.findOne({
+    _id: testCaseId,
+    problemId: id,
+  });
+
+  if (!testCase) {
+    throw new ApiError(404, "Test case not found for this problem");
+  }
+
+  // Validate and update input
+  if (input !== undefined) {
+    testCase.input = input;
+  }
+
+  // Validate and update expected output
+  if (expectedOutput !== undefined) {
+    testCase.expectedOutput = expectedOutput;
+  }
+
+  // Validate hidden flag
+ // Validate hidden flag and preserve publication requirements
+if (isHidden !== undefined) {
+  if (typeof isHidden !== "boolean") {
+    throw new ApiError(400, "isHidden must be a boolean");
+  }
+
+  if (problem.status === "published" && isHidden !== testCase.isHidden) {
+    const remainingCases = await TestCase.countDocuments({
+  problemId: id,
+  _id: { $ne: testCaseId },
+  isHidden: !isHidden,
+});
+
+    if (remainingCases === 0) {
+      throw new ApiError(
+        400,
+        "A published problem must have at least one public and one hidden test case"
+      );
+    }
+  }
+
+  testCase.isHidden = isHidden;
+}
+
+  // Validate order
+  if (order !== undefined) {
+    if (!Number.isInteger(order) || order < 0) {
+      throw new ApiError(400, "Invalid test case order");
+    }
+
+    testCase.order = order;
+  }
+
+  await testCase.save();
+
+  return res.status(200).json(
+    new ApiResponse(
+      200,
+      testCase,
+      "Test case updated successfully"
+    )
+  );
+});
+
+const deleteTestCase = asyncHandler(async (req, res) => {
+  const { id, testCaseId } = req.params;
+
+  // Validate IDs
+  if (
+    !/^[0-9a-fA-F]{24}$/.test(id) ||
+    !/^[0-9a-fA-F]{24}$/.test(testCaseId)
+  ) {
+    throw new ApiError(400, "Invalid problem or test case ID");
+  }
+
+  // Check problem
+  const problem = await Problem.findById(id);
+
+  if (!problem) {
+    throw new ApiError(404, "Problem not found");
+  }
+
+  if (problem.status === "archived") {
+    throw new ApiError(400, "Cannot delete test cases of an archived problem");
+  }
+
+  // Find test case belonging to this problem
+  const testCase = await TestCase.findOne({
+    _id: testCaseId,
+    problemId: id,
+  });
+
+  if (!testCase) {
+    throw new ApiError(404, "Test case not found for this problem");
+  }
+
+  // Preserve publication requirements
+  if (problem.status === "published") {
+    const remainingCases = await TestCase.countDocuments({
+      problemId: id,
+      _id: { $ne: testCaseId },
+    });
+
+    const remainingPublicCases = await TestCase.countDocuments({
+      problemId: id,
+      _id: { $ne: testCaseId },
+      isHidden: false,
+    });
+
+    const remainingHiddenCases = await TestCase.countDocuments({
+      problemId: id,
+      _id: { $ne: testCaseId },
+      isHidden: true,
+    });
+
+    if (remainingCases === 0 || remainingPublicCases === 0 || remainingHiddenCases === 0) {
+      throw new ApiError(
+        400,
+        "A published problem must have at least one public and one hidden test case"
+      );
+    }
+  }
+
+  await TestCase.findByIdAndDelete(testCaseId);
+
+  return res.status(200).json(
+    new ApiResponse(
+      200,
+      {
+        testCaseId,
+        problemId: id,
+      },
+      "Test case deleted successfully"
+    )
+  );
+});
 
 export { createProblem , getAllProblems , 
     getProblemBySlug , updateProblem ,
-archiveProblem ,addTestCase ,};
+archiveProblem ,addTestCase ,
+getProblemTestCases,updateTestCase,
+deleteTestCase,
+};
