@@ -38,9 +38,14 @@ const userSchema = new mongoose.Schema(
       select: false,
     },
 
-    avatar: {
-      type: String,
-      default: "",
+     avatar: {
+     type: String,
+     default: "",
+     },
+
+    avatarPublicId: {
+    type: String,
+    default: "",
     },
 
     role: {

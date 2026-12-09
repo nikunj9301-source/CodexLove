@@ -5,6 +5,10 @@ import ApiResponse from "../utils/ApiResponse.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { createHash } from "node:crypto";
 import jwt from "jsonwebtoken";
+import {
+  uploadOnCloudinary,
+  deleteFromCloudinary,
+} from "../utils/cloudinaryUpload.js";
 
 const registerUser = asyncHandler(async (req, res) => {
   const { username, email, fullName, password } = req.body || {};
@@ -504,10 +508,91 @@ if (duplicateConditions.length > 0) {
 });
 
 
+
+const updateUserAvatar = asyncHandler(async (req, res) => {
+  if (!req.file) {
+    throw new ApiError(400, "Avatar image is required");
+  }
+
+  // 1. Upload the new image
+  const uploadedImage = await uploadOnCloudinary(
+    req.file.buffer,
+    "codexlove/avatars"
+  );
+
+  if (!uploadedImage?.secure_url || !uploadedImage?.public_id) {
+    throw new ApiError(500, "Avatar upload failed");
+  }
+
+  let user;
+
+  try {
+    // 2. Fetch current user and preserve old public ID
+    const existingUser = await User.findById(req.user._id);
+
+    if (!existingUser) {
+      throw new ApiError(404, "User not found");
+    }
+
+    const oldPublicId = existingUser.avatarPublicId;
+
+    // 3. Update MongoDB with new URL and public ID
+    existingUser.avatar = uploadedImage.secure_url;
+    existingUser.avatarPublicId = uploadedImage.public_id;
+
+    await existingUser.save();
+
+    user = existingUser;
+
+    // 4. Delete old image only after successful database update
+    if (oldPublicId && oldPublicId !== uploadedImage.public_id) {
+      try {
+        await deleteFromCloudinary(oldPublicId);
+      } catch (cleanupError) {
+        console.error(
+          "Old avatar cleanup failed:",
+          cleanupError.message
+        );
+      }
+    }
+  } catch (error) {
+    // 5. Database update failed: remove newly uploaded image
+    try {
+      await deleteFromCloudinary(uploadedImage.public_id);
+    } catch (cleanupError) {
+      console.error(
+        "New avatar cleanup failed:",
+        cleanupError.message
+      );
+    }
+
+    throw error;
+  }
+
+  return res.status(200).json(
+    new ApiResponse(
+      200,
+      {
+        _id: user._id,
+        username: user.username,
+        email: user.email,
+        fullName: user.fullName,
+        avatar: user.avatar,
+        avatarPublicId: user.avatarPublicId,
+        role: user.role,
+      },
+      "Avatar updated successfully"
+    )
+  );
+});
+
+
 export { registerUser, 
   loginUser , 
   getCurrentUser , 
   logoutUser , 
   refreshAccessToken , 
   changeCurrentPassword,
-   updateAccountDetails};
+   updateAccountDetails,
+  updateUserAvatar,
+};

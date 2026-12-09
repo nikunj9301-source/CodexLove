@@ -1,5 +1,5 @@
 import { Router } from "express";
-
+import upload from "../middlewares/multer.middleware.js";
 import { verifyJWT } from "../middlewares/auth.middleware.js";
 import {
   registerUser,
@@ -9,6 +9,7 @@ import {
   refreshAccessToken,
   changeCurrentPassword,
   updateAccountDetails,
+  updateUserAvatar,
 } from "../controllers/user.controller.js";
 
 const router = Router();
@@ -27,6 +28,12 @@ router.patch(
   "/update-account",
   verifyJWT,
   updateAccountDetails
+);
+router.patch(
+  "/avatar",
+  verifyJWT,
+  upload.single("avatar"),
+  updateUserAvatar
 );
 
 export default router;
