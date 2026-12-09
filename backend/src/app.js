@@ -20,7 +20,11 @@ app.use(express.static("public"));
 app.use(cookieParser());
 
 import userRouter from "./routes/user.routes.js";
+import problemRouter from "./routes/problem.routes.js";
+
 app.use("/api/v1/users", userRouter);
+app.use("/api/v1/problems", problemRouter);
+
 
 // Health check API
 app.get("/api/v1/health", (req, res) => {
