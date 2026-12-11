@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import api from "../services/api.js";
+import CodeEditor from "../components/editor/CodeEditor.jsx";
 
 function ProblemDetail() {
   const { slug } = useParams();
@@ -9,6 +10,7 @@ function ProblemDetail() {
   const [problem, setProblem] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [code, setCode] = useState("");
 
   useEffect(() => {
     let isActive = true;
@@ -21,7 +23,8 @@ function ProblemDetail() {
         const response = await api(`/problems/${slug}`);
 
         if (isActive) {
-          setProblem(response.data);
+        setProblem(response.data);
+        setCode(response.data.starterCode || "");
         }
       } catch (err) {
         if (isActive) {
@@ -187,14 +190,15 @@ function ProblemDetail() {
         </div>
 
         <div>
-          <h2 className="mb-3 text-xl font-semibold text-white">
-            Starter Code
-          </h2>
+  <h2 className="mb-3 text-xl font-semibold text-white">
+    Code Editor
+  </h2>
 
-          <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900 p-5 text-sm leading-6 text-green-300">
-            <code>{problem.starterCode}</code>
-          </pre>
-        </div>
+  <CodeEditor
+    value={code}
+    onChange={setCode}
+  />
+</div>
       </div>
     </section>
   );
