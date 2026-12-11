@@ -170,7 +170,7 @@ function Problems() {
           <p className="text-red-400">{error}</p>
           <button
             type="button"
-             onClick={() => setPage((current) => current)}
+           onClick={() => setRetryCount((count) => count + 1)}
             className="mt-4 text-sm text-pink-400 hover:text-pink-300"
           >
             Retry
