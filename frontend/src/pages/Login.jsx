@@ -1,10 +1,11 @@
 
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 
 function Login() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { login } = useAuth();
 
   const [formData, setFormData] = useState({
@@ -14,6 +15,10 @@ function Login() {
 
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const from = location.state?.from;
+  const redirectTo = from
+  ? `${from.pathname}${from.search}${from.hash}`
+  : "/dashboard";
 
   const handleChange = (event) => {
     const { name, value } = event.target;
@@ -31,7 +36,7 @@ function Login() {
 
     try {
       await login(formData);
-      navigate("/dashboard", { replace: true });
+     navigate(redirectTo, { replace: true });
     } catch (err) {
       setError(err.message || "Login failed. Please try again.");
     } finally {

@@ -1,6 +1,8 @@
+
 import { Routes, Route } from "react-router-dom";
 
 import MainLayout from "../components/layout/MainLayout.jsx";
+import ProtectedRoute from "../components/auth/ProtectedRoute.jsx";
 
 import Home from "../pages/Home.jsx";
 import Login from "../pages/Login.jsx";
@@ -8,17 +10,28 @@ import Register from "../pages/Register.jsx";
 import Problems from "../pages/Problems.jsx";
 import ProblemDetail from "../pages/ProblemDetail.jsx";
 import Dashboard from "../pages/Dashboard.jsx";
+import GuestRoute from "../components/auth/GuestRoute.jsx";
 
 function AppRouter() {
   return (
     <Routes>
       <Route element={<MainLayout />}>
+        {/* Public routes */}
         <Route path="/" element={<Home />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="/register" element={<Register />} />
         <Route path="/problems" element={<Problems />} />
         <Route path="/problems/:slug" element={<ProblemDetail />} />
-        <Route path="/dashboard" element={<Dashboard />} />
+
+        <Route element={<GuestRoute />}>
+        <Route path="/login" element={<Login />} />
+        <Route path="/register" element={<Register />} />
+        </Route>
+
+        {/* Authenticated user routes */}
+        <Route element={<ProtectedRoute />}>
+          <Route path="/dashboard" element={<Dashboard />} />
+        </Route>
+
+        {/* Admin-only routes will be added later */}
       </Route>
     </Routes>
   );
