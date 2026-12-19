@@ -9,6 +9,7 @@ const { default: app } = await import("./app.js");
 const { PORT } = await import("./constants/index2.js");
 const { default: connectDB } = await import("./config/db.js");
 const { default: createRedisConnection } = await import("./config/redis.js");
+const { closeExecutionQueue } = await import("./queues/execution.queue.js");
 
 const { default: mongoose } = await import("mongoose");
 const { createServer } = await import("node:http");
@@ -17,8 +18,9 @@ const server = createServer(app);
 
 let redis;
 let isShuttingDown = false;
+let isStartupComplete = false;
 
-// Start HTTP server and handle startup errors
+// Start HTTP server
 const startHttpServer = () => {
     return new Promise((resolve, reject) => {
         const onError = (error) => {
@@ -38,7 +40,7 @@ const startHttpServer = () => {
     });
 };
 
-// Graceful shutdown handler
+// Graceful shutdown
 const shutdown = async (signal) => {
     if (isShuttingDown) return;
 
@@ -49,13 +51,21 @@ const shutdown = async (signal) => {
     try {
         // Stop accepting new HTTP connections
         if (server.listening) {
-            await new Promise((resolve, reject) => {
+            await new Promise((resolve) => {
                 server.close((error) => {
-                    if (error) reject(error);
-                    else resolve();
+                    if (error) {
+                        console.error("HTTP server close error:", error.message);
+                    }
+                    resolve();
                 });
             });
+
+            console.log("HTTP server closed");
         }
+
+        // Close BullMQ queue
+        await closeExecutionQueue();
+        console.log("Execution queue closed");
 
         // Close Redis connection
         if (redis) {
@@ -74,19 +84,27 @@ const shutdown = async (signal) => {
     }
 };
 
-// Handle operating system shutdown signals
+// Operating system shutdown signals
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 // Start application
 try {
-    // Connect MongoDB first
+    // Validate port
+    if (
+        !Number.isInteger(Number(PORT)) ||
+        Number(PORT) < 1 ||
+        Number(PORT) > 65535
+    ) {
+        throw new Error("Invalid PORT configuration");
+    }
+
+    // Connect MongoDB
     await connectDB();
 
-    // Establish Redis connection
+    // Connect Redis
     redis = createRedisConnection();
 
-    // Verify Redis is reachable
     const redisResponse = await redis.ping();
 
     if (redisResponse !== "PONG") {
@@ -95,13 +113,29 @@ try {
 
     console.log("Redis health check successful");
 
-    // Start HTTP server safely
+    // Start HTTP server
     await startHttpServer();
+
+    isStartupComplete = true;
 
     console.log(`CodexLove server running on port ${PORT}`);
 
 } catch (error) {
-    console.error("CodexLove startup failed:", error.message);
+    console.error("\nCodexLove startup failed:", error.message);
+
+    if (error.code === "EADDRINUSE") {
+        console.error(
+            `\nPort ${PORT} is already occupied.`
+        );
+
+        console.error(
+            `Find the process using: lsof -nP -iTCP:${PORT} -sTCP:LISTEN`
+        );
+
+        console.error(
+            "Stop the existing CodexLove process before starting another."
+        );
+    }
 
     if (redis) {
         try {
@@ -111,7 +145,13 @@ try {
         }
     }
 
+    try {
+        await closeExecutionQueue();
+    } catch (queueError) {
+        console.error("Queue cleanup error:", queueError.message);
+    }
+
     await mongoose.disconnect();
 
-    process.exit(1);
+    process.exitCode = 1;
 }

@@ -17,7 +17,7 @@ export const executionQueue = new Queue("codexlove-execution", {
     connection: {
         host: REDIS_HOST,
         port: REDIS_PORT,
-        maxRetriesPerRequest: null,
+        maxRetriesPerRequest: 1,
     },
 
     defaultJobOptions: {
