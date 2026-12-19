@@ -45,6 +45,12 @@ const testCaseResultSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+
+    // Persist actual output for public testcases only.
+    actualOutput: {
+      type: mongoose.Schema.Types.Mixed,
+      default: undefined,
+    },
   },
   { _id: false }
 );
