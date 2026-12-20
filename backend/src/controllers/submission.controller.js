@@ -414,3 +414,87 @@ export const getSubmission = asyncHandler(async (req, res) => {
         )
     );
 });
+
+
+export const getSubmissionHistory = asyncHandler(async (req, res) => {
+    // 1. Read pagination parameters.
+    const {
+        page = 1,
+        limit = 10,
+    } = req.query;
+
+    const pageNumber = Number(page);
+    const limitNumber = Number(limit);
+
+    // 2. Validate pagination.
+    if (
+        !Number.isInteger(pageNumber) ||
+        pageNumber < 1 ||
+        !Number.isInteger(limitNumber) ||
+        limitNumber < 1 ||
+        limitNumber > 50
+    ) {
+        throw new ApiError(400, "Invalid pagination parameters");
+    }
+
+    // 3. Restrict history to the authenticated user.
+    const filter = {
+        userId: req.user._id,
+    };
+
+    // 4. Fetch submissions and count in parallel.
+    const [submissions, totalSubmissions] = await Promise.all([
+        Submission.find(filter)
+            .select(
+                "_id problemId language mode status verdict totalTestCases passedTestCases executionTime memory createdAt"
+            )
+            .populate({
+                path: "problemId",
+                select: "title slug",
+            })
+            .sort({ createdAt: -1 })
+            .skip((pageNumber - 1) * limitNumber)
+            .limit(limitNumber)
+            .lean(),
+
+        Submission.countDocuments(filter),
+    ]);
+
+    // 5. Format a safe response.
+    const history = submissions.map((submission) => ({
+        submissionId: submission._id,
+        problemId: submission.problemId?._id ?? submission.problemId,
+        problemTitle: submission.problemId?.title ?? "Problem unavailable",
+        problemSlug: submission.problemId?.slug ?? null,
+        language: submission.language,
+        mode: submission.mode,
+        status: submission.status,
+        verdict: submission.verdict,
+        totalTestCases: submission.totalTestCases,
+        passedTestCases: submission.passedTestCases,
+        executionTime: submission.executionTime,
+        memory: submission.memory,
+        createdAt: submission.createdAt,
+    }));
+
+    // 6. Calculate pagination metadata.
+    const totalPages = Math.ceil(totalSubmissions / limitNumber);
+
+    return res.status(200).json(
+        new ApiResponse(
+            200,
+            {
+                submissions: history,
+                pagination: {
+                    currentPage: pageNumber,
+                    limit: limitNumber,
+                    totalSubmissions,
+                    totalPages,
+                    hasNextPage: pageNumber < totalPages,
+                    hasPreviousPage: pageNumber > 1,
+                },
+            },
+            "Submission history fetched successfully."
+        )
+    );
+});
