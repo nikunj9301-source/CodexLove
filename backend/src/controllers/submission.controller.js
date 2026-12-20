@@ -322,3 +322,95 @@ export const submitCode = asyncHandler(async (req, res) => {
         )
     );
 });
+
+export const getSubmission = asyncHandler(async (req, res) => {
+    const { submissionId } = req.params;
+
+    // 1. Validate the submission ID.
+    if (!mongoose.Types.ObjectId.isValid(submissionId)) {
+        throw new ApiError(400, "Invalid submission ID.");
+    }
+
+    // 2. Find the submission belonging to the authenticated user.
+    const submission = await Submission.findOne({
+        _id: submissionId,
+        userId: req.user._id,
+    })
+        .select(
+            "_id problemId language mode status verdict totalTestCases passedTestCases executionTime memory errorMessage testCaseResults createdAt updatedAt"
+        )
+        .lean();
+
+    if (!submission) {
+        throw new ApiError(404, "Submission not found.");
+    }
+
+    // 3. Retrieve only public testcase IDs for this problem.
+    const publicTestCases = await TestCase.find({
+        problemId: submission.problemId,
+        isHidden: false,
+    })
+        .select("_id")
+        .lean();
+
+    const publicTestCaseIds = new Set(
+        publicTestCases.map((testCase) => testCase._id.toString())
+    );
+
+    // 4. Keep only results belonging to public testcases.
+    const publicResults = (submission.testCaseResults || [])
+        .filter((result) =>
+            publicTestCaseIds.has(result.testCaseId.toString())
+        )
+        .map((result) => {
+            const safeResult = {
+                testCaseId: result.testCaseId,
+                status: result.status,
+                verdict: result.verdict,
+                executionTime: result.executionTime,
+                memory: result.memory,
+            };
+
+            // Actual output is available only for public testcases.
+            if (
+                Object.prototype.hasOwnProperty.call(
+                    result,
+                    "actualOutput"
+                )
+            ) {
+                safeResult.actualOutput = result.actualOutput;
+            }
+
+            return safeResult;
+        });
+
+    // 5. Avoid exposing internal execution infrastructure errors.
+    const safeErrorMessage =
+        submission.verdict === "INTERNAL_ERROR"
+            ? "An internal execution error occurred."
+            : submission.errorMessage;
+
+    // 6. Return only explicitly permitted fields.
+    return res.status(200).json(
+        new ApiResponse(
+            200,
+            {
+                submissionId: submission._id,
+                problemId: submission.problemId,
+                language: submission.language,
+                mode: submission.mode,
+                status: submission.status,
+                verdict: submission.verdict,
+                totalTestCases: submission.totalTestCases,
+                passedTestCases: submission.passedTestCases,
+                executionTime: submission.executionTime,
+                memory: submission.memory,
+                errorMessage: safeErrorMessage,
+                testCaseResults: publicResults,
+                createdAt: submission.createdAt,
+                updatedAt: submission.updatedAt,
+            },
+            "Submission retrieved successfully."
+        )
+    );
+});
