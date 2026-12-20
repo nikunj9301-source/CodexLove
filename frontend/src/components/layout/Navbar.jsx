@@ -48,6 +48,12 @@ function Navbar() {
             </NavLink>
           )}
 
+          {!loading && isAuthenticated && (
+  <NavLink to="/submissions" className={navLinkClass}>
+    Submissions
+  </NavLink>
+)}
+
           {!loading && !isAuthenticated && (
             <>
               <NavLink
