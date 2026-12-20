@@ -120,10 +120,12 @@ function ProblemDetail() {
     return JSON.stringify(value, null, 2);
   };
 
-  // Start Run execution
-  const handleRun = async () => {
+
+  // Start Run or Submit execution
+  const handleExecution = async (mode) => {
     if (!problem?._id) {
       setExecutionStatus("ERROR");
+      setExecutionMode(mode);
       setExecutionResult({
         message: "Problem ID is missing. Please reload the problem.",
       });
@@ -132,6 +134,7 @@ function ProblemDetail() {
 
     if (!code.trim()) {
       setExecutionStatus("ERROR");
+      setExecutionMode(mode);
       setExecutionResult({
         message: "Please write some code before running it.",
       });
@@ -140,11 +143,16 @@ function ProblemDetail() {
 
     try {
       setSubmissionId(null);
-      setExecutionMode("run");
+      setExecutionMode(mode);
       setExecutionStatus("QUEUED");
       setExecutionResult(null);
 
-      const response = await api("/submissions/run", {
+      const endpoint =
+        mode === "submit"
+          ? "/submissions/submit"
+          : "/submissions/run";
+
+      const response = await api(endpoint, {
         method: "POST",
         body: JSON.stringify({
           problemId: problem._id,
@@ -159,10 +167,13 @@ function ProblemDetail() {
     } catch (err) {
       setExecutionStatus("ERROR");
       setExecutionResult({
-        message: err.message || "Failed to start code execution.",
+        message:
+          err.message ||
+          `Failed to ${mode === "submit" ? "submit" : "run"} code.`,
       });
     }
   };
+
 
   const isExecuting =
     executionStatus === "QUEUED" ||
@@ -333,7 +344,7 @@ function ProblemDetail() {
           <div className="mt-4 flex flex-wrap justify-end gap-3">
             <button
               type="button"
-              onClick={handleRun}
+              onClick={() => handleExecution("run")}
               disabled={isExecuting}
               className="rounded-lg border border-slate-700 px-6 py-2.5 font-medium text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -341,13 +352,15 @@ function ProblemDetail() {
             </button>
 
             <button
-              type="button"
-              disabled
-              title="Submit integration will be implemented after Run is verified."
-              className="cursor-not-allowed rounded-lg bg-pink-600 px-6 py-2.5 font-medium text-white opacity-50"
-            >
-              Submit
-            </button>
+  type="button"
+  onClick={() => handleExecution("submit")}
+  disabled={isExecuting}
+  className="rounded-lg bg-pink-600 px-6 py-2.5 font-medium text-white transition hover:bg-pink-500 disabled:cursor-not-allowed disabled:opacity-50"
+>
+  {isExecuting && executionMode === "submit"
+    ? "Submitting..."
+    : "Submit"}
+</button>
           </div>
         </div>
 
