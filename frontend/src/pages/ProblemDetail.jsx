@@ -15,7 +15,9 @@ function ProblemDetail() {
   const [executionStatus, setExecutionStatus] = useState("idle");
   const [executionMode, setExecutionMode] = useState(null);
   const [executionResult, setExecutionResult] = useState(null);
+  const [submissionId, setSubmissionId] = useState(null);
 
+  // Fetch problem details
   useEffect(() => {
     let isActive = true;
 
@@ -32,6 +34,7 @@ function ProblemDetail() {
           setExecutionResult(null);
           setExecutionMode(null);
           setExecutionStatus("idle");
+          setSubmissionId(null);
         }
       } catch (err) {
         if (isActive) {
@@ -51,6 +54,64 @@ function ProblemDetail() {
     };
   }, [slug]);
 
+  // Poll the backend for submission results
+  useEffect(() => {
+    if (!submissionId) return;
+
+    let isActive = true;
+    let timeoutId;
+    let attempts = 0;
+
+    const pollSubmission = async () => {
+      try {
+        const response = await api(`/submissions/${submissionId}`);
+
+        if (!isActive) return;
+
+        const result = response.data;
+
+        setExecutionResult(result);
+        setExecutionStatus(result.status);
+
+        if (
+          result.status === "COMPLETED" ||
+          result.status === "FAILED"
+        ) {
+          return;
+        }
+
+        attempts += 1;
+
+        if (attempts >= 120) {
+          setExecutionStatus("POLLING_TIMEOUT");
+          setExecutionResult((previous) => ({
+            ...previous,
+            message:
+              "Execution is taking longer than expected. Your submission may still be processing. Check again later.",
+          }));
+          return;
+        }
+
+        timeoutId = setTimeout(pollSubmission, 1000);
+      } catch (err) {
+        if (!isActive) return;
+
+        setExecutionStatus("ERROR");
+        setExecutionResult((previous) => ({
+          ...previous,
+          message: err.message || "Failed to retrieve submission results.",
+        }));
+      }
+    };
+
+    pollSubmission();
+
+    return () => {
+      isActive = false;
+      clearTimeout(timeoutId);
+    };
+  }, [submissionId]);
+
   const formatValue = (value) => {
     if (typeof value === "string") {
       return value;
@@ -59,16 +120,53 @@ function ProblemDetail() {
     return JSON.stringify(value, null, 2);
   };
 
-  const handleExecution = (mode) => {
-    setExecutionMode(mode);
-    setExecutionStatus("completed");
+  // Start Run execution
+  const handleRun = async () => {
+    if (!problem?._id) {
+      setExecutionStatus("ERROR");
+      setExecutionResult({
+        message: "Problem ID is missing. Please reload the problem.",
+      });
+      return;
+    }
 
-    setExecutionResult({
-      verdict: "NOT_EXECUTED",
-      message:
-        "Code execution will be available after Judge0 integration in Phase 5.",
-    });
+    if (!code.trim()) {
+      setExecutionStatus("ERROR");
+      setExecutionResult({
+        message: "Please write some code before running it.",
+      });
+      return;
+    }
+
+    try {
+      setSubmissionId(null);
+      setExecutionMode("run");
+      setExecutionStatus("QUEUED");
+      setExecutionResult(null);
+
+      const response = await api("/submissions/run", {
+        method: "POST",
+        body: JSON.stringify({
+          problemId: problem._id,
+          sourceCode: code,
+          language: "javascript",
+        }),
+      });
+
+      setSubmissionId(response.data.submissionId);
+      setExecutionStatus(response.data.status);
+      setExecutionResult(response.data);
+    } catch (err) {
+      setExecutionStatus("ERROR");
+      setExecutionResult({
+        message: err.message || "Failed to start code execution.",
+      });
+    }
   };
+
+  const isExecuting =
+    executionStatus === "QUEUED" ||
+    executionStatus === "PROCESSING";
 
   if (loading) {
     return (
@@ -93,9 +191,7 @@ function ProblemDetail() {
     );
   }
 
-  if (!problem) {
-    return null;
-  }
+  if (!problem) return null;
 
   return (
     <section className="mx-auto max-w-5xl px-6 py-12">
@@ -232,34 +328,30 @@ function ProblemDetail() {
             Code Editor
           </h2>
 
-          <CodeEditor
-            value={code}
-            onChange={setCode}
-          />
+          <CodeEditor value={code} onChange={setCode} />
 
-          {/* Run and Submit Buttons */}
           <div className="mt-4 flex flex-wrap justify-end gap-3">
             <button
               type="button"
-              onClick={() => handleExecution("run")}
-              disabled={executionStatus === "running"}
+              onClick={handleRun}
+              disabled={isExecuting}
               className="rounded-lg border border-slate-700 px-6 py-2.5 font-medium text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Run
+              {isExecuting ? "Running..." : "Run"}
             </button>
 
             <button
               type="button"
-              onClick={() => handleExecution("submit")}
-              disabled={executionStatus === "running"}
-              className="rounded-lg bg-pink-600 px-6 py-2.5 font-medium text-white transition hover:bg-pink-500 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled
+              title="Submit integration will be implemented after Run is verified."
+              className="cursor-not-allowed rounded-lg bg-pink-600 px-6 py-2.5 font-medium text-white opacity-50"
             >
               Submit
             </button>
           </div>
         </div>
 
-        {/* Test Results */}
+        {/* Execution Results */}
         {executionResult && (
           <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -268,17 +360,117 @@ function ProblemDetail() {
               </h2>
 
               <span className="rounded-full bg-yellow-500/10 px-3 py-1 text-xs font-medium text-yellow-400">
-                {executionResult.verdict}
+                {executionResult.verdict || executionStatus}
               </span>
             </div>
 
-            <p className="mb-2 text-sm text-slate-400">
-              Action: {executionMode === "run" ? "Run" : "Submit"}
-            </p>
+           <p className="mb-3 text-sm text-slate-400">
+  Action: {executionMode === "run" ? "Run" : "Submit"}
+</p>
 
-            <p className="text-sm leading-6 text-slate-300">
-              {executionResult.message}
-            </p>
+            {executionResult.message && (
+              <p className="mb-3 text-sm leading-6 text-red-300">
+                {executionResult.message}
+              </p>
+            )}
+
+            {executionResult.totalTestCases !== undefined && (
+              <div className="mb-4 flex flex-wrap gap-6 text-sm">
+                <p className="text-slate-300">
+                  Passed:{" "}
+                  <span className="font-semibold text-green-400">
+                    {executionResult.passedTestCases}
+                  </span>
+                </p>
+
+                <p className="text-slate-300">
+                  Total:{" "}
+                  <span className="font-semibold text-white">
+                    {executionResult.totalTestCases}
+                  </span>
+                </p>
+              </div>
+            )}
+
+            {executionResult.executionTime != null && (
+              <p className="mb-2 text-sm text-slate-400">
+                Execution time: {executionResult.executionTime}
+              </p>
+            )}
+
+            {executionResult.memory != null && (
+              <p className="mb-4 text-sm text-slate-400">
+                Memory: {executionResult.memory}
+              </p>
+            )}
+
+            {executionResult.testCaseResults?.length > 0 && (
+              <div className="mt-4 space-y-3">
+                <h3 className="font-semibold text-white">
+                  Public Test Cases
+                </h3>
+
+                {executionResult.testCaseResults.map(
+                  (testCase, index) => (
+                    <div
+                      key={testCase.testCaseId || index}
+                      className="rounded-lg border border-slate-800 bg-slate-950 p-4"
+                    >
+                      <div className="mb-3 flex items-center justify-between">
+                        <span className="text-sm text-slate-300">
+                          Test Case {index + 1}
+                        </span>
+
+                        <span
+  className={
+    testCase.verdict === "ACCEPTED"
+      ? "text-sm font-medium text-green-400"
+      : "text-sm font-medium text-red-400"
+  }
+>
+  {testCase.verdict === "ACCEPTED"
+    ? "Passed"
+    : testCase.verdict || testCase.status || "Failed"}
+</span>
+                      </div>
+
+                      {testCase.input !== undefined && (
+                        <>
+                          <p className="mb-1 text-xs text-slate-400">
+                            Input
+                          </p>
+                          <pre className="mb-3 overflow-x-auto text-sm text-slate-300">
+                            {formatValue(testCase.input)}
+                          </pre>
+                        </>
+                      )}
+
+                      {testCase.expectedOutput !== undefined && (
+                        <>
+                          <p className="mb-1 text-xs text-slate-400">
+                            Expected Output
+                          </p>
+                          <pre className="mb-3 overflow-x-auto text-sm text-green-300">
+                            {formatValue(testCase.expectedOutput)}
+                          </pre>
+                        </>
+                      )}
+
+                      {testCase.actualOutput !== undefined && (
+                        <>
+                          <p className="mb-1 text-xs text-slate-400">
+                            Actual Output
+                          </p>
+                          <pre className="overflow-x-auto text-sm text-slate-300">
+                            {formatValue(testCase.actualOutput)}
+                          </pre>
+                        </>
+                      )}
+                    </div>
+                  )
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
