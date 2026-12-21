@@ -29,6 +29,13 @@ function outputsMatch(actual, expected) {
 }
 
 function getTestcaseVerdict(dockerResult, harness) {
+    if (dockerResult.memoryLimitExceeded) {
+        return {
+            verdict: "MEMORY_LIMIT_EXCEEDED",
+            errorMessage: "Execution memory limit exceeded.",
+        };
+    }
+
     if (dockerResult.timedOut) {
         return {
             verdict: "TIME_LIMIT_EXCEEDED",
@@ -120,14 +127,26 @@ export async function executeSubmission(submissionId) {
         const problem = await Problem.findOne({
             _id: submission.problemId,
             status: "published",
-        }).select("_id functionName");
+        }).select("_id functionName timeLimit memoryLimit");
 
-        if (
+                if (
             !problem ||
             typeof problem.functionName !== "string" ||
             !FUNCTION_NAME_PATTERN.test(problem.functionName)
         ) {
             throw new Error("Problem execution configuration is invalid.");
+        }
+
+        // Validate trusted problem resource limits.
+        if (
+            !Number.isInteger(problem.timeLimit) ||
+            problem.timeLimit < 1 ||
+            problem.timeLimit > 10 ||
+            !Number.isInteger(problem.memoryLimit) ||
+            problem.memoryLimit < 64 ||
+            problem.memoryLimit > 512
+        ) {
+            throw new Error("Problem resource limits are invalid.");
         }
 
         // 3. Select testcases based on execution mode.
@@ -169,7 +188,10 @@ export async function executeSubmission(submissionId) {
                 input: testCase.input,
             });
 
-            const dockerResult = await executeJavaScript(harness.source);
+            const dockerResult = await executeJavaScript(harness.source, {
+             timeLimit: problem.timeLimit,
+             memoryLimit: problem.memoryLimit,
+            }  );
 
             totalExecutionTime += dockerResult.durationMs;
 

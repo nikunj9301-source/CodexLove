@@ -82,14 +82,26 @@ const problemSchema = new mongoose.Schema(
     },
 
     timeLimit: {
-      type: Number,
-      default: 2,
-    },
+  type: Number,
+  default: 2,
+  min: [1, "Time limit must be at least 1 second."],
+  max: [10, "Time limit cannot exceed 10 seconds."],
+  validate: {
+    validator: Number.isInteger,
+    message: "Time limit must be a whole number of seconds.",
+  },
+},
 
-    memoryLimit: {
-      type: Number,
-      default: 128,
-    },
+memoryLimit: {
+  type: Number,
+  default: 128,
+  min: [64, "Memory limit must be at least 64 MB."],
+  max: [512, "Memory limit cannot exceed 512 MB."],
+  validate: {
+    validator: Number.isInteger,
+    message: "Memory limit must be a whole number of MB.",
+  },
+},
 
     status: {
       type: String,

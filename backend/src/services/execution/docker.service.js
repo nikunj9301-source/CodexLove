@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import executionConfig from "../../config/execution.config.js";
 
 const MAX_SOURCE_CODE_BYTES = 50_000;
-const HOST_TIMEOUT_MS = executionConfig.timeoutMs + 15_000;
+const HOST_TIMEOUT_MARGIN_MS = 15_000;
 
 const WATCHDOG_SCRIPT = `
 cat > /tmp/submission.js || exit 125
@@ -14,6 +14,7 @@ PID=$!
 
 (
   sleep "$1"
+  touch /tmp/codexlove-timeout
   kill -KILL "$PID" 2>/dev/null
 ) &
 WATCHDOG=$!
@@ -24,7 +25,7 @@ STATUS=$?
 kill "$WATCHDOG" 2>/dev/null
 wait "$WATCHDOG" 2>/dev/null
 
-if [ "$STATUS" -eq 137 ]; then
+if [ -f /tmp/codexlove-timeout ]; then
   exit 124
 fi
 
@@ -41,7 +42,63 @@ function stopContainer(containerName) {
   killer.on("error", () => {});
 }
 
-export function executeJavaScript(sourceCode) {
+function inspectContainer(containerName) {
+  return new Promise((resolve, reject) => {
+    const inspector = spawn(
+      executionConfig.dockerExecutable,
+      [
+        "inspect",
+        "--format",
+        "{{json .State}}",
+        containerName
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] }
+    );
+
+    const stdout = [];
+    const stderr = [];
+
+    inspector.stdout.on("data", (chunk) => stdout.push(chunk));
+    inspector.stderr.on("data", (chunk) => stderr.push(chunk));
+
+    inspector.on("error", reject);
+
+    inspector.on("close", (exitCode) => {
+      if (exitCode !== 0) {
+        reject(
+          new Error(
+            `Docker inspection failed: ${Buffer.concat(stderr).toString("utf8")}`
+          )
+        );
+        return;
+      }
+
+      try {
+        resolve(JSON.parse(Buffer.concat(stdout).toString("utf8")));
+      } catch (error) {
+        reject(error);
+      }
+    });
+  });
+}
+
+function removeContainer(containerName) {
+  return new Promise((resolve) => {
+    const remover = spawn(
+      executionConfig.dockerExecutable,
+      ["rm", "-f", containerName],
+      { stdio: "ignore" }
+    );
+
+    remover.on("error", () => resolve());
+    remover.on("close", () => resolve());
+  });
+}
+
+export function executeJavaScript(
+  sourceCode,
+  { timeLimit, memoryLimit } = {}
+) {
   if (typeof sourceCode !== "string" || !sourceCode.trim()) {
     throw new TypeError("Source code must be a non-empty string.");
   }
@@ -50,18 +107,36 @@ export function executeJavaScript(sourceCode) {
     throw new RangeError("Source code exceeds the 50 KB limit.");
   }
 
+  if (
+    !Number.isInteger(timeLimit) ||
+    timeLimit < 1 ||
+    timeLimit > 10
+  ) {
+    throw new RangeError("Time limit must be between 1 and 10 seconds.");
+  }
+
+  if (
+    !Number.isInteger(memoryLimit) ||
+    memoryLimit < 64 ||
+    memoryLimit > 512
+  ) {
+    throw new RangeError("Memory limit must be between 64 and 512 MB.");
+  }
+
   const containerName = `codexlove-${randomUUID()}`;
   const startedAt = process.hrtime.bigint();
 
+  const hostTimeoutMs =
+    timeLimit * 1000 + HOST_TIMEOUT_MARGIN_MS;
+
   const args = [
     "run",
-    "--rm",
     "--name", containerName,
     "--interactive",
     "--network=none",
     "--read-only",
-    `--memory=${executionConfig.memoryLimit}`,
-    `--memory-swap=${executionConfig.memorySwapLimit}`,
+    `--memory=${memoryLimit}m`,
+    `--memory-swap=${memoryLimit}m`,
     `--cpus=${executionConfig.cpuLimit}`,
     `--pids-limit=${executionConfig.pidsLimit}`,
     "--cap-drop=ALL",
@@ -73,7 +148,7 @@ export function executeJavaScript(sourceCode) {
     "-c",
     WATCHDOG_SCRIPT,
     "codexlove-runner",
-    String(executionConfig.timeoutMs / 1000)
+    String(timeLimit)
   ];
 
   return new Promise((resolve, reject) => {
@@ -121,7 +196,7 @@ export function executeJavaScript(sourceCode) {
     const timeout = setTimeout(() => {
       timedOut = true;
       terminate();
-    }, HOST_TIMEOUT_MS);
+    }, hostTimeoutMs);
 
     child.on("error", (error) => {
       if (settled) return;
@@ -131,7 +206,7 @@ export function executeJavaScript(sourceCode) {
       reject(error);
     });
 
-    child.on("close", (exitCode) => {
+    child.on("close", async (exitCode) => {
       if (settled) return;
 
       settled = true;
@@ -141,14 +216,23 @@ export function executeJavaScript(sourceCode) {
         process.hrtime.bigint() - startedAt
       ) / 1_000_000;
 
-      resolve({
-        stdout: Buffer.concat(stdout).toString("utf8"),
-        stderr: Buffer.concat(stderr).toString("utf8"),
-        exitCode,
-        timedOut: timedOut || exitCode === 124,
-        outputLimitExceeded,
-        durationMs
-      });
+      try {
+        const containerState = await inspectContainer(containerName);
+
+        resolve({
+          stdout: Buffer.concat(stdout).toString("utf8"),
+          stderr: Buffer.concat(stderr).toString("utf8"),
+          exitCode,
+          timedOut: timedOut || exitCode === 124,
+          memoryLimitExceeded: containerState.OOMKilled === true,
+          outputLimitExceeded,
+          durationMs
+        });
+      } catch (error) {
+        reject(error);
+      } finally {
+        await removeContainer(containerName);
+      }
     });
 
     child.stdin.end(sourceCode);
