@@ -12,6 +12,7 @@ import Problems from "../pages/Problems.jsx";
 import ProblemDetail from "../pages/ProblemDetail.jsx";
 import Dashboard from "../pages/Dashboard.jsx";
 import SubmissionHistory from "../pages/SubmissionHistory.jsx";
+import ProblemDiscussions from "../pages/ProblemDiscussions.jsx";
 
 function AppRouter() {
   return (
@@ -21,6 +22,16 @@ function AppRouter() {
         <Route path="/" element={<Home />} />
         <Route path="/problems" element={<Problems />} />
         <Route path="/problems/:slug" element={<ProblemDetail />} />
+
+        <Route
+          path="/problems/:slug/discussions"
+          element={<ProblemDiscussions />}
+        />
+
+        <Route
+          path="/discussions/:discussionId"
+          element={<ProblemDiscussions />}
+        />
 
         {/* Guest-only routes */}
         <Route element={<GuestRoute />}>
@@ -33,8 +44,6 @@ function AppRouter() {
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/submissions" element={<SubmissionHistory />} />
         </Route>
-
-        {/* Admin-only routes will be added later */}
       </Route>
     </Routes>
   );
