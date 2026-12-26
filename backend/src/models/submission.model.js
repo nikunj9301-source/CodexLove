@@ -111,6 +111,18 @@ const submissionSchema = new mongoose.Schema(
       default: "PENDING",
     },
 
+    // Identifies the worker that currently owns execution.
+    executionLeaseToken: {
+      type: String,
+      default: null,
+    },
+
+    // Ownership expires unless the worker periodically renews it.
+    executionLeaseExpiresAt: {
+      type: Date,
+      default: null,
+    },
+
     totalTestCases: {
       type: Number,
       default: 0,
@@ -154,6 +166,12 @@ const submissionSchema = new mongoose.Schema(
 // Submission history indexes
 submissionSchema.index({ userId: 1, createdAt: -1 });
 submissionSchema.index({ problemId: 1, createdAt: -1 });
+
+// Supports finding submissions with expired execution leases.
+submissionSchema.index({
+  status: 1,
+  executionLeaseExpiresAt: 1,
+});
 
 const Submission = mongoose.model("Submission", submissionSchema);
 

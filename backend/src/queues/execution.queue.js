@@ -21,9 +21,14 @@ export const executionQueue = new Queue("codexlove-execution", {
     },
 
     defaultJobOptions: {
-        // Automatic retries will be introduced after worker
-        // processing is made idempotent.
-        attempts: 1,
+        // Three total processing attempts for retryable failures.
+        attempts: 3,
+
+        // Exponential backoff: 2 seconds, then 4 seconds.
+        backoff: {
+            type: "exponential",
+            delay: 2000,
+        },
 
         removeOnComplete: {
             age: 3600,

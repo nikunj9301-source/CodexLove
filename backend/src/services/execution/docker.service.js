@@ -33,13 +33,16 @@ exit "$STATUS"
 `;
 
 function stopContainer(containerName) {
-  const killer = spawn(
-    executionConfig.dockerExecutable,
-    ["kill", containerName],
-    { stdio: "ignore" }
-  );
+  return new Promise((resolve) => {
+    const killer = spawn(
+      executionConfig.dockerExecutable,
+      ["kill", containerName],
+      { stdio: "ignore" }
+    );
 
-  killer.on("error", () => {});
+    killer.on("error", () => resolve());
+    killer.on("close", () => resolve());
+  });
 }
 
 function inspectContainer(containerName) {
@@ -95,9 +98,89 @@ function removeContainer(containerName) {
   });
 }
 
+function runDockerCommand(args) {
+  return new Promise((resolve, reject) => {
+    const command = spawn(
+      executionConfig.dockerExecutable,
+      args,
+      { stdio: ["ignore", "pipe", "pipe"] }
+    );
+
+    const stdout = [];
+    const stderr = [];
+
+    command.stdout.on("data", (chunk) => stdout.push(chunk));
+    command.stderr.on("data", (chunk) => stderr.push(chunk));
+
+    command.on("error", reject);
+
+    command.on("close", (exitCode) => {
+      if (exitCode !== 0) {
+        reject(
+          new Error(
+            `Docker command failed: ${Buffer.concat(stderr).toString("utf8")}`
+          )
+        );
+        return;
+      }
+
+      resolve(Buffer.concat(stdout).toString("utf8").trim());
+    });
+  });
+}
+
+// Discover only containers explicitly managed by CodexLove.
+export async function listManagedExecutionContainers() {
+  const output = await runDockerCommand([
+    "ps",
+    "-aq",
+    "--filter",
+    "label=codexlove.managed=execution",
+  ]);
+
+  const containerIds = output
+    ? output.split("\n").filter(Boolean)
+    : [];
+
+  const containers = [];
+
+  for (const containerId of containerIds) {
+    const labelsOutput = await runDockerCommand([
+      "inspect",
+      "--format",
+      '{{json .Config.Labels}}',
+      containerId,
+    ]);
+
+    const labels = JSON.parse(labelsOutput || "{}");
+
+    if (
+      labels["codexlove.managed"] !== "execution" ||
+      !labels["codexlove.submissionId"] ||
+      !labels["codexlove.leaseToken"]
+    ) {
+      continue;
+    }
+
+    containers.push({
+      containerId,
+      submissionId: labels["codexlove.submissionId"],
+      leaseToken: labels["codexlove.leaseToken"],
+    });
+  }
+
+  return containers;
+}
+
+// This cleanup-specific remover reports failures instead of silently
+// treating an unsuccessful removal as success.
+export async function removeManagedExecutionContainer(containerId) {
+  await runDockerCommand(["rm", "-f", containerId]);
+}
+
 export function executeJavaScript(
   sourceCode,
-  { timeLimit, memoryLimit } = {}
+  { submissionId ,leaseToken,timeLimit, memoryLimit, signal } = {}
 ) {
   if (typeof sourceCode !== "string" || !sourceCode.trim()) {
     throw new TypeError("Source code must be a non-empty string.");
@@ -123,15 +206,24 @@ export function executeJavaScript(
     throw new RangeError("Memory limit must be between 64 and 512 MB.");
   }
 
+  if (signal?.aborted) {
+    return Promise.reject(
+      signal.reason || new Error("Execution was cancelled.")
+    );
+  }
+
   const containerName = `codexlove-${randomUUID()}`;
   const startedAt = process.hrtime.bigint();
 
   const hostTimeoutMs =
     timeLimit * 1000 + HOST_TIMEOUT_MARGIN_MS;
 
-  const args = [
+    const args = [
     "run",
     "--name", containerName,
+    "--label", "codexlove.managed=execution",
+    "--label", `codexlove.submissionId=${submissionId}`,
+    "--label", `codexlove.leaseToken=${leaseToken}`,
     "--interactive",
     "--network=none",
     "--read-only",
@@ -158,16 +250,43 @@ export function executeJavaScript(
     let outputBytes = 0;
     let timedOut = false;
     let outputLimitExceeded = false;
+    let cancelled = false;
     let settled = false;
+    let cleanupPromise = null;
 
     const child = spawn(executionConfig.dockerExecutable, args, {
       stdio: ["pipe", "pipe", "pipe"]
     });
 
-    const terminate = () => stopContainer(containerName);
+    const cleanup = () => {
+      if (!cleanupPromise) {
+        cleanupPromise = removeContainer(containerName);
+      }
+
+      return cleanupPromise;
+    };
+
+     const cancelExecution = () => {
+      if (cancelled || settled) return;
+
+      cancelled = true;
+
+      // Attempt to stop an already-created container.
+      void stopContainer(containerName);
+
+      // Stop the Docker CLI process.
+      // Final cleanup will remove the container after the process closes.
+      child.kill("SIGTERM");
+    };
+
+    const onAbort = () => {
+      cancelExecution();
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
 
     const collectOutput = (chunk, destination) => {
-      if (outputLimitExceeded) return;
+      if (outputLimitExceeded || cancelled) return;
 
       const remaining = executionConfig.maxOutputBytes - outputBytes;
       const acceptedChunk = chunk.subarray(0, Math.max(0, remaining));
@@ -179,7 +298,8 @@ export function executeJavaScript(
 
       if (chunk.length > remaining) {
         outputLimitExceeded = true;
-        terminate();
+        void stopContainer(containerName);
+        child.kill("SIGTERM");
       }
     };
 
@@ -195,15 +315,24 @@ export function executeJavaScript(
 
     const timeout = setTimeout(() => {
       timedOut = true;
-      terminate();
+      void stopContainer(containerName);
+      child.kill("SIGTERM");
     }, hostTimeoutMs);
 
-    child.on("error", (error) => {
+    child.on("error", async (error) => {
       if (settled) return;
 
       settled = true;
       clearTimeout(timeout);
-      reject(error);
+      signal?.removeEventListener("abort", onAbort);
+
+      await cleanup();
+
+      reject(
+        cancelled
+          ? signal?.reason || new Error("Execution was cancelled.")
+          : error
+      );
     });
 
     child.on("close", async (exitCode) => {
@@ -211,12 +340,16 @@ export function executeJavaScript(
 
       settled = true;
       clearTimeout(timeout);
-
-      const durationMs = Number(
-        process.hrtime.bigint() - startedAt
-      ) / 1_000_000;
+      signal?.removeEventListener("abort", onAbort);
 
       try {
+        if (cancelled || signal?.aborted) {
+          throw (
+            signal?.reason ||
+            new Error("Execution was cancelled.")
+          );
+        }
+
         const containerState = await inspectContainer(containerName);
 
         resolve({
@@ -226,14 +359,21 @@ export function executeJavaScript(
           timedOut: timedOut || exitCode === 124,
           memoryLimitExceeded: containerState.OOMKilled === true,
           outputLimitExceeded,
-          durationMs
+          durationMs: Number(
+            process.hrtime.bigint() - startedAt
+          ) / 1_000_000
         });
       } catch (error) {
         reject(error);
       } finally {
-        await removeContainer(containerName);
+        await cleanup();
       }
     });
+
+    if (signal?.aborted) {
+      cancelExecution();
+      return;
+    }
 
     child.stdin.end(sourceCode);
   });
