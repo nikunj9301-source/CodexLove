@@ -1,4 +1,3 @@
-
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 
@@ -392,6 +391,7 @@ export async function executeSubmission(
         const results = [];
         let passedTestCases = 0;
         let totalExecutionTime = 0;
+        let peakMemoryUsage = null;
         let finalVerdict = "ACCEPTED";
         let errorMessage = null;
 
@@ -430,6 +430,16 @@ export async function executeSubmission(
 
             totalExecutionTime += dockerResult.durationMs;
 
+            if (
+                Number.isFinite(dockerResult.memoryUsageMb) &&
+                dockerResult.memoryUsageMb > 0
+            ) {
+                peakMemoryUsage =
+                    peakMemoryUsage === null
+                        ? dockerResult.memoryUsageMb
+                        : Math.max(peakMemoryUsage, dockerResult.memoryUsageMb);
+            }
+
             const testcaseVerdict =
                 evaluation.verdict ||
                 (
@@ -454,6 +464,7 @@ export async function executeSubmission(
                 status: "COMPLETED",
                 verdict: testcaseVerdict,
                 executionTime: dockerResult.durationMs,
+                memory: dockerResult.memoryUsageMb ?? 0,
             };
 
             if (
@@ -483,6 +494,7 @@ export async function executeSubmission(
                     totalTestCases: testCases.length,
                     passedTestCases,
                     executionTime: totalExecutionTime,
+                    memory: peakMemoryUsage ?? 0,
                     errorMessage,
                     testCaseResults: results,
                 },

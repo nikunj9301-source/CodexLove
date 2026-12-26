@@ -498,3 +498,280 @@ export const getSubmissionHistory = asyncHandler(async (req, res) => {
         )
     );
 });
+
+
+export const getSubmissionAnalytics = asyncHandler(async (req, res) => {
+    const userId = req.user._id;
+
+    // Use UTC calendar days for consistent activity reporting.
+    const today = new Date();
+    const todayUTC = new Date(
+        Date.UTC(
+            today.getUTCFullYear(),
+            today.getUTCMonth(),
+            today.getUTCDate()
+        )
+    );
+
+    const activityStartDate = new Date(todayUTC);
+    activityStartDate.setUTCDate(activityStartDate.getUTCDate() - 29);
+
+    // 1. Count every submission, including Run and Submit.
+    // 2. Calculate performance metrics from completed Submit attempts.
+    // 3. Count each accepted problem only once.
+    // 4. Group solved problems by their current difficulty.
+    // 5. Calculate completed Submit verdict distribution.
+    // 6. Calculate daily activity for the last 30 UTC calendar days.
+    const [
+        totalSubmissions,
+        submitStatsResult,
+        difficultyStats,
+        verdictStats,
+        dailyActivity,
+    ] = await Promise.all([
+        Submission.countDocuments({ userId }),
+
+        Submission.aggregate([
+            {
+                $match: {
+                    userId,
+                    mode: "submit",
+                },
+            },
+            {
+                $group: {
+                    _id: null,
+
+                    totalAttempts: { $sum: 1 },
+
+                    completedAttempts: {
+                        $sum: {
+                            $cond: [
+                                { $eq: ["$status", "COMPLETED"] },
+                                1,
+                                0,
+                            ],
+                        },
+                    },
+
+                    acceptedSubmissions: {
+                        $sum: {
+                            $cond: [
+                                {
+                                    $and: [
+                                        { $eq: ["$status", "COMPLETED"] },
+                                        { $eq: ["$verdict", "ACCEPTED"] },
+                                    ],
+                                },
+                                1,
+                                0,
+                            ],
+                        },
+                    },
+
+                    averageExecutionTime: {
+                        $avg: {
+                            $cond: [
+                                { $eq: ["$status", "COMPLETED"] },
+                                "$executionTime",
+                                null,
+                            ],
+                        },
+                    },
+
+                    averageMemory: {
+                        $avg: {
+                            $cond: [
+                                {
+                                    $and: [
+                                        { $eq: ["$status", "COMPLETED"] },
+                                        { $gt: ["$memory", 0] },
+                                    ],
+                                },
+                                "$memory",
+                                null,
+                            ],
+                        },
+                    },
+                },
+            },
+        ]),
+
+        Submission.aggregate([
+            {
+                $match: {
+                    userId,
+                    mode: "submit",
+                    status: "COMPLETED",
+                    verdict: "ACCEPTED",
+                },
+            },
+            {
+                // Multiple accepted submissions for one problem count once.
+                $group: {
+                    _id: "$problemId",
+                },
+            },
+            {
+                $lookup: {
+                    from: Problem.collection.name,
+                    localField: "_id",
+                    foreignField: "_id",
+                    as: "problem",
+                },
+            },
+            {
+                $unwind: "$problem",
+            },
+            {
+                $group: {
+                    _id: "$problem.difficulty",
+                    solvedCount: { $sum: 1 },
+                },
+            },
+        ]),
+
+        Submission.aggregate([
+            {
+                $match: {
+                    userId,
+                    mode: "submit",
+                    status: "COMPLETED",
+                },
+            },
+            {
+                $group: {
+                    _id: "$verdict",
+                    count: { $sum: 1 },
+                },
+            },
+        ]),
+
+        Submission.aggregate([
+            {
+                $match: {
+                    userId,
+                    createdAt: {
+                        $gte: activityStartDate,
+                        $lt: new Date(todayUTC.getTime() + 86400000),
+                    },
+                },
+            },
+            {
+                $group: {
+                    _id: {
+                        $dateToString: {
+                            format: "%Y-%m-%d",
+                            date: "$createdAt",
+                            timezone: "UTC",
+                        },
+                    },
+                    count: { $sum: 1 },
+                },
+            },
+            {
+                $sort: {
+                    _id: 1,
+                },
+            },
+        ]),
+    ]);
+
+    const submitStats = submitStatsResult[0] || {
+        totalAttempts: 0,
+        completedAttempts: 0,
+        acceptedSubmissions: 0,
+        averageExecutionTime: null,
+        averageMemory: null,
+    };
+
+    // Keep all three difficulty categories in the response,
+    // including categories with zero solved problems.
+    const difficulty = {
+        Easy: 0,
+        Medium: 0,
+        Hard: 0,
+    };
+
+    let problemsSolved = 0;
+
+    for (const item of difficultyStats) {
+        if (Object.prototype.hasOwnProperty.call(difficulty, item._id)) {
+            difficulty[item._id] = item.solvedCount;
+            problemsSolved += item.solvedCount;
+        }
+    }
+
+    const verdictDistribution = {};
+
+    for (const item of verdictStats) {
+        verdictDistribution[item._id] = item.count;
+    }
+
+    // Return all 30 days, including days with no submissions.
+    const activityByDate = new Map(
+        dailyActivity.map((item) => [item._id, item.count])
+    );
+
+    const formattedDailyActivity = [];
+
+    for (let dayOffset = 0; dayOffset < 30; dayOffset += 1) {
+        const date = new Date(activityStartDate);
+        date.setUTCDate(date.getUTCDate() + dayOffset);
+
+        const dateKey = date.toISOString().slice(0, 10);
+
+        formattedDailyActivity.push({
+            date: dateKey,
+            submissions: activityByDate.get(dateKey) || 0,
+        });
+    }
+
+    const acceptanceRate =
+        submitStats.completedAttempts > 0
+            ? Number(
+                (
+                    (submitStats.acceptedSubmissions /
+                        submitStats.completedAttempts) *
+                    100
+                ).toFixed(2)
+            )
+            : 0;
+
+    return res.status(200).json(
+        new ApiResponse(
+            200,
+            {
+                overview: {
+                    totalSubmissions,
+                    totalAttempts: submitStats.totalAttempts,
+                    completedAttempts: submitStats.completedAttempts,
+                    acceptedSubmissions: submitStats.acceptedSubmissions,
+                    problemsSolved,
+                    acceptanceRate,
+                },
+
+                difficulty,
+
+                performance: {
+                    averageExecutionTime:
+                        submitStats.averageExecutionTime === null
+                            ? null
+                            : Number(
+                                submitStats.averageExecutionTime.toFixed(2)
+                            ),
+
+                    averageMemory:
+                        submitStats.averageMemory === null
+                            ? null
+                            : Number(submitStats.averageMemory.toFixed(2)),
+                },
+
+                verdictDistribution,
+
+                dailyActivity: formattedDailyActivity,
+            },
+            "Submission analytics fetched successfully."
+        )
+    );
+});

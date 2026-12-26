@@ -1,10 +1,37 @@
-
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import executionConfig from "../../config/execution.config.js";
 
 const MAX_SOURCE_CODE_BYTES = 50_000;
 const HOST_TIMEOUT_MARGIN_MS = 15_000;
+
+function extractMemoryUsage(stderr, memoryMarker) {
+  const marker = `__CODEXLOVE_MEMORY_${memoryMarker}=`;
+  const lines = stderr.split("\n");
+
+  let memoryUsageMb = null;
+
+  const filteredLines = lines.filter((line) => {
+    if (!line.startsWith(marker)) {
+      return true;
+    }
+
+    const memoryBytes = Number(line.slice(marker.length));
+
+    if (Number.isFinite(memoryBytes) && memoryBytes > 0) {
+      memoryUsageMb = Number(
+        (memoryBytes / (1024 * 1024)).toFixed(2)
+      );
+    }
+
+    return false;
+  });
+
+  return {
+    memoryUsageMb,
+    stderr: filteredLines.join("\n").trim(),
+  };
+}
 
 const WATCHDOG_SCRIPT = `
 cat > /tmp/submission.js || exit 125
@@ -26,8 +53,11 @@ kill "$WATCHDOG" 2>/dev/null
 wait "$WATCHDOG" 2>/dev/null
 
 if [ -f /tmp/codexlove-timeout ]; then
-  exit 124
+  STATUS=124
 fi
+
+MEMORY_BYTES=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null || cat /sys/fs/cgroup/memory/memory.max_usage_in_bytes 2>/dev/null || true)
+printf '\\n__CODEXLOVE_MEMORY_%s=%s\\n' "$2" "$MEMORY_BYTES" >&2
 
 exit "$STATUS"
 `;
@@ -213,12 +243,13 @@ export function executeJavaScript(
   }
 
   const containerName = `codexlove-${randomUUID()}`;
+  const memoryMarker = randomUUID();
   const startedAt = process.hrtime.bigint();
 
   const hostTimeoutMs =
     timeLimit * 1000 + HOST_TIMEOUT_MARGIN_MS;
 
-    const args = [
+  const args = [
     "run",
     "--name", containerName,
     "--label", "codexlove.managed=execution",
@@ -240,7 +271,8 @@ export function executeJavaScript(
     "-c",
     WATCHDOG_SCRIPT,
     "codexlove-runner",
-    String(timeLimit)
+    String(timeLimit),
+    memoryMarker
   ];
 
   return new Promise((resolve, reject) => {
@@ -266,7 +298,7 @@ export function executeJavaScript(
       return cleanupPromise;
     };
 
-     const cancelExecution = () => {
+    const cancelExecution = () => {
       if (cancelled || settled) return;
 
       cancelled = true;
@@ -351,10 +383,14 @@ export function executeJavaScript(
         }
 
         const containerState = await inspectContainer(containerName);
+        const rawStdout = Buffer.concat(stdout).toString("utf8");
+        const rawStderr = Buffer.concat(stderr).toString("utf8");
+        const memoryResult = extractMemoryUsage(rawStderr, memoryMarker);
 
         resolve({
-          stdout: Buffer.concat(stdout).toString("utf8"),
-          stderr: Buffer.concat(stderr).toString("utf8"),
+          stdout: rawStdout,
+          stderr: memoryResult.stderr,
+          memoryUsageMb: memoryResult.memoryUsageMb,
           exitCode,
           timedOut: timedOut || exitCode === 124,
           memoryLimitExceeded: containerState.OOMKilled === true,

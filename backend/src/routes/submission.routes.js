@@ -8,6 +8,7 @@ import {
     submitCode,
     getSubmission,
     getSubmissionHistory,
+    getSubmissionAnalytics,
 } from "../controllers/submission.controller.js";
 
 const router = Router();
@@ -21,6 +22,9 @@ router.post("/submit", verifyJWT, submitCode);
 // Retrieve authenticated user's submission history.
 // Keep this route before /:submissionId.
 router.get("/history", verifyJWT, getSubmissionHistory);
+
+// Retrieve authenticated user's submission analytics.
+router.get("/analytics", verifyJWT, getSubmissionAnalytics);
 
 // Retrieve an individual submission result.
 router.get("/:submissionId", verifyJWT, getSubmission);
