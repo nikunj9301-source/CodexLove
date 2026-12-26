@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import api from "../services/api.js";
+import BookmarkButton from "../components/common/BookmarkButton.jsx";
 
 function Problems() {
   const [problems, setProblems] = useState([]);
@@ -210,14 +211,16 @@ function Problems() {
                   {(page - 1) * limit + index + 1}
                 </div>
 
-                <div className="col-span-5">
-                  <Link
-                    to={`/problems/${problem.slug}`}
-                    className="font-medium text-white transition-colors hover:text-pink-400"
-                  >
-                    {problem.title}
-                  </Link>
-                </div>
+                <div className="col-span-5 flex flex-wrap items-center justify-between gap-3">
+  <Link
+    to={`/problems/${problem.slug}`}
+    className="font-medium text-white transition-colors hover:text-pink-400"
+  >
+    {problem.title}
+  </Link>
+
+  <BookmarkButton problemId={problem._id} />
+</div>
 
                 <div className="col-span-2">
                   <span

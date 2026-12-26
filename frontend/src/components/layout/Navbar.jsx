@@ -54,6 +54,12 @@ function Navbar() {
   </NavLink>
 )}
 
+{!loading && isAuthenticated && (
+  <NavLink to="/bookmarks" className={navLinkClass}>
+    Bookmarks
+  </NavLink>
+)}
+
           {!loading && !isAuthenticated && (
             <>
               <NavLink

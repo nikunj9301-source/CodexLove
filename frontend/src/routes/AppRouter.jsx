@@ -13,6 +13,7 @@ import ProblemDetail from "../pages/ProblemDetail.jsx";
 import Dashboard from "../pages/Dashboard.jsx";
 import SubmissionHistory from "../pages/SubmissionHistory.jsx";
 import ProblemDiscussions from "../pages/ProblemDiscussions.jsx";
+import Bookmarks from "../pages/Bookmarks.jsx";
 
 function AppRouter() {
   return (
@@ -41,6 +42,7 @@ function AppRouter() {
 
         {/* Authenticated user routes */}
         <Route element={<ProtectedRoute />}>
+          <Route path="/bookmarks" element={<Bookmarks />} />
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/submissions" element={<SubmissionHistory />} />
         </Route>

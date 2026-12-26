@@ -23,11 +23,13 @@ import userRouter from "./routes/user.routes.js";
 import problemRouter from "./routes/problem.routes.js";
 import submissionRouter from "./routes/submission.routes.js";
 import discussionRouter from "./routes/discussion.routes.js";
+import bookmarkRouter from "./routes/bookmark.routes.js";
 
 app.use("/api/v1/users", userRouter);
 app.use("/api/v1/problems", problemRouter);
 app.use("/api/v1/submissions", submissionRouter);
 app.use("/api/v1/discussions", discussionRouter);
+app.use("/api/v1/bookmarks", bookmarkRouter);
 // Health check API
 app.get("/api/v1/health", (req, res) => {
   const dbConnected = mongoose.connection.readyState === 1;

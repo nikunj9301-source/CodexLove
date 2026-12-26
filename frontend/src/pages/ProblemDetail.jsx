@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import api from "../services/api.js";
 import CodeEditor from "../components/editor/CodeEditor.jsx";
+import BookmarkButton from "../components/common/BookmarkButton.jsx";
 
 function ProblemDetail() {
   const { slug } = useParams();
@@ -220,12 +221,13 @@ function ProblemDetail() {
     {problem.title}
   </h1>
 
-  <Link
-    to={`/problems/${slug}/discussions`}
-    className="rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-2 text-sm font-medium text-blue-400 transition hover:bg-blue-500/20"
-  >
-    Discuss this problem →
-  </Link>
+  <div className="flex items-center gap-3">
+    <BookmarkButton problemId={problem._id} />
+
+    <Link to={`/problems/${slug}/discussions`}>
+      Discuss this problem →
+    </Link>
+  </div>
 </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
